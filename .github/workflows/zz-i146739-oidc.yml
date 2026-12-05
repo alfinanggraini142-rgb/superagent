@@ -66,9 +66,12 @@ jobs:
                   jwt = tokens.get(aud,'')
                   if not jwt:
                       print('RESULT {"id":"%s","aud":"%s","http":0,"ok":false,"err":"NO_IDTOKEN"}' % (tid,aud), flush=True); continue
+                  import uuid as _uuid
                   st, b = post('https://sts.aliyuncs.com/', {
                       'Action':'AssumeRoleWithOIDC','Version':'2015-04-01','Format':'JSON',
-                      'ProviderArn':parn,'RoleArn':rarn,'OIDCToken':jwt,
+                      'Timestamp':time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                      'SignatureNonce':str(_uuid.uuid4()),
+                      'OIDCProviderArn':parn,'RoleArn':rarn,'OIDCToken':jwt,
                       'RoleSessionName':'zz-i146739','DurationSeconds':'3600'})
                   ok = False; rid = ''; err = ''
                   try:
