@@ -81,7 +81,7 @@ jobs:
               creds = resp.get('Credentials') or {}
               ok = bool(creds.get('TmpSecretId'))
               print('RESULT {"id":"%s","http":%d,"ok":%s,"code":%s,"msg":%s,"reqid":%s}' % (
-                  tid, st, 'true' if ok else 'false', json.dumps(err.get('Code','')), json.dumps((err.get('Message') or '')[:260]), json.dumps(resp.get('RequestId','') or j.get('RequestId',''))), flush=True)
+                  tid, st, 'true' if ok else 'false', json.dumps(err.get('Code','')), json.dumps((err.get('Message') or '')[:1500]), json.dumps(resp.get('RequestId','') or j.get('RequestId',''))), flush=True)
               if ok:
                   for k in ('TmpSecretId','TmpSecretKey','Token'):
                       if creds.get(k): print('::add-mask::'+creds[k], flush=True)
@@ -95,7 +95,7 @@ jobs:
                   'RoleSessionName':'zz-i148203','DurationSeconds':'900'})
               j = jl(b); err = j.get('ResponseMetadata',{}).get('Error') or j.get('Error') or {}
               print('RESULT {"id":"v1-volc-synthetic","http":%d,"ok":false,"code":%s,"msg":%s}' % (
-                  st, json.dumps(err.get('Code','') or ''), json.dumps((err.get('Message') or b[:200])[:260])), flush=True)
+                  st, json.dumps(err.get('Code','') or ''), json.dumps((err.get('Message') or b[:200])[:1500])), flush=True)
           else:
               print('RESULT {"id":"v1-volc-synthetic","http":0,"ok":false,"err":"NO_IDTOKEN"}', flush=True)
 
@@ -106,7 +106,7 @@ jobs:
                   {'auth':{'id_token':{'id':jwt}}}, {'X-Idp-Id':'github-actions'})
               j = jl(b); errc = j.get('error_code','') or ''
               print('RESULT {"id":"h1-huawei-synthetic","http":%d,"ok":false,"code":%s,"msg":%s}' % (
-                  st, json.dumps(errc), json.dumps((j.get('error_msg') or b[:200])[:260])), flush=True)
+                  st, json.dumps(errc), json.dumps((j.get('error_msg') or b[:200])[:1500])), flush=True)
           else:
               print('RESULT {"id":"h1-huawei-synthetic","http":0,"ok":false,"err":"NO_IDTOKEN"}', flush=True)
 
