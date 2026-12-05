@@ -1,0 +1,11 @@
+name: zz-i146739-min
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo HELLO_ZZ_I146739
